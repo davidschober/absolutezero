@@ -129,7 +129,6 @@ class _Slice:
 
 def _serve(args, base_url: str) -> int:
     import http.server
-    import socketserver
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def end_headers(self) -> None:
@@ -169,8 +168,10 @@ def _serve(args, base_url: str) -> int:
             return _Slice(handle, end - start + 1)
 
     handler = partial(Handler, directory=str(args.out))
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer((args.host, args.port), handler) as httpd:
+    # Threaded: browsers hold idle connections open, and `tiles: browser` makes
+    # many parallel Range requests; a single-threaded server would stall.
+    http.server.ThreadingHTTPServer.allow_reuse_address = True
+    with http.server.ThreadingHTTPServer((args.host, args.port), handler) as httpd:
         print(f"Serving {args.out} at {base_url}  (Ctrl-C to stop)")
         try:
             httpd.serve_forever()
