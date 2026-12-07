@@ -34,7 +34,7 @@ RELEASE_URL = (
 # the release notes of https://github.com/davidschober/rust-iiif/releases.
 DEFAULT_PIN: dict[str, Any] = {
     "version": "0.1.0",
-    "sha256": None,
+    "sha256": "ea0b075269ff0be64069a35c4db2469d3337f1c101bbd591c04529d1d76fcace",
 }
 
 CLIENT_DIR = "iiif-wasm"
@@ -64,7 +64,10 @@ def resolve_pin(cfg: Config) -> dict[str, Any]:
     override = os.environ.get("IIIF_WASM_CLIENT")
     if override:
         return {"version": "local", "sha256": None, "url": override, "local": True}
-    pin = {**DEFAULT_PIN, **(cfg.iiif_wasm or {})}
+    # A config pin replaces the default entirely: the default sha256 belongs to
+    # the default version and must never be paired with another one.
+    pin = dict(cfg.iiif_wasm) if cfg.iiif_wasm else dict(DEFAULT_PIN)
+    pin.setdefault("sha256", None)
     pin.setdefault("url", None)
     pin["url"] = pin["url"] or RELEASE_URL.format(version=pin["version"])
     return pin
