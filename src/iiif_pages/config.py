@@ -26,7 +26,12 @@ KNOWN_KEYS = {
     "required_statement",
     "provider",
     "homepage_link",
+    "tiles",
+    "browser_fallback_size",
+    "iiif_wasm",
 }
+
+TILE_MODES = ("prebuilt", "browser")
 
 
 # Settings that used to live here and now belong in the collection sidecar.
@@ -47,12 +52,26 @@ class Config:
     required_statement: dict[str, Any] | None = None
     provider: list[dict[str, Any]] | None = None
     homepage_link: bool = True
+    # "prebuilt": every level 0 tile is rendered at build time (any viewer, anywhere).
+    # "browser": publish one pyramidal TIFF plus small previews; visitors' browsers
+    # render tiles with the iiif-wasm Service Worker.
+    tiles: str = "prebuilt"
+    browser_fallback_size: int = 1000
+    # Override the pinned browser client: {version, sha256, url}.
+    iiif_wasm: dict[str, Any] | None = None
     warnings: list[str] = field(default_factory=list)
 
     @property
+    def browser(self) -> bool:
+        return self.tiles == "browser"
+
+    @property
     def derivative_params(self) -> dict[str, Any]:
-        """Settings that change generated JPEG bytes (used as a cache key)."""
-        return {"tile_size": self.tile_size, "jpeg_quality": self.jpeg_quality}
+        """Settings that change generated files (used as a cache key)."""
+        params: dict[str, Any] = {"tile_size": self.tile_size, "jpeg_quality": self.jpeg_quality, "tiles": self.tiles}
+        if self.browser:
+            params["browser_fallback_size"] = self.browser_fallback_size
+        return params
 
 
 def _as_provider(value: Any) -> list[dict[str, Any]] | None:
@@ -87,7 +106,7 @@ def load_config(path: Path | None) -> Config:
     for key in ("base_url", "language", "rights"):
         if data.get(key) is not None:
             setattr(cfg, key, str(data[key]))
-    for key in ("tile_size", "jpeg_quality", "thumbnail_width"):
+    for key in ("tile_size", "jpeg_quality", "thumbnail_width", "browser_fallback_size"):
         if data.get(key) is not None:
             setattr(cfg, key, int(data[key]))
     if data.get("homepage_link") is not None:
@@ -98,11 +117,22 @@ def load_config(path: Path | None) -> Config:
             raise ConfigError("config.yml: 'required_statement' needs a 'value' (and usually a 'label')")
         cfg.required_statement = statement
     cfg.provider = _as_provider(data.get("provider"))
+    if data.get("tiles") is not None:
+        cfg.tiles = str(data["tiles"]).strip().lower()
+        if cfg.tiles not in TILE_MODES:
+            raise ConfigError(f"config.yml: 'tiles' must be one of {', '.join(TILE_MODES)} (got {data['tiles']!r})")
+    if data.get("iiif_wasm") is not None:
+        pin = data["iiif_wasm"]
+        if not isinstance(pin, dict) or not pin.get("version"):
+            raise ConfigError("config.yml: 'iiif_wasm' needs at least a 'version' (and normally 'sha256')")
+        cfg.iiif_wasm = pin
 
     if cfg.tile_size < 64 or cfg.tile_size % 2:
         raise ConfigError("config.yml: 'tile_size' must be an even number of at least 64 (512 is typical)")
     if not 1 <= cfg.jpeg_quality <= 100:
         raise ConfigError("config.yml: 'jpeg_quality' must be between 1 and 100")
+    if cfg.browser_fallback_size < 64:
+        raise ConfigError("config.yml: 'browser_fallback_size' must be at least 64 pixels (1000 is the default)")
     if cfg.thumbnail_width < 1:
         raise ConfigError("config.yml: 'thumbnail_width' must be a positive number of pixels")
     return cfg

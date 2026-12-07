@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import unquote, urlsplit
 
-from .images import plan_derivatives, scale_factors
+from .images import SOURCE_NAME, plan_browser_files, plan_derivatives, scale_factors
 
 
 @dataclass
@@ -170,9 +170,14 @@ def _check_service(info: dict[str, Any], document: Path, out: Path, base_url: st
     if info.get("id") != expected_id:
         result.errors.append(f"{label}: info.json id is {info.get('id')!r}, expected {expected_id!r}")
 
-    # Level 0 must always serve the unscaled full image.
+    # Level 0 must always serve full/max (the full image, or the largest size
+    # allowed by maxWidth/maxHeight).
     if not (service_dir / "full" / "max" / "0" / "default.jpg").exists():
         result.errors.append(f"{label}: full/max/0/default.jpg is missing (required at level 0)")
+
+    if "tiles" not in info:
+        _check_browser_service(info, service_dir, label, result)
+        return
 
     # Everything advertised in sizes must exist, in canonical w,h form.
     width, height = info["width"], info["height"]
@@ -203,3 +208,71 @@ def _check_service(info: dict[str, Any], document: Path, out: Path, base_url: st
         result.warnings.append(f"{label}: unexpected file {stray} (left over from an earlier build?)")
     for missing in sorted(planned - actual):
         result.errors.append(f"{label}: planned file {missing} was not written")
+
+
+def _check_browser_service(info: dict[str, Any], service_dir: Path, label: str, result: CheckResult) -> None:
+    """``tiles: browser``: previews + a pyramidal TIFF that the client renders from."""
+    width, height = info["width"], info["height"]
+    sizes = info.get("sizes") or []
+    if not sizes:
+        result.errors.append(f"{label}: no tiles and no sizes; viewers without the browser client get nothing")
+        return
+
+    for size in sizes:
+        w, h = size["width"], size["height"]
+        name = "max" if (w, h) == (width, height) else f"{w},{h}"
+        result.checked_urls += 1
+        if not (service_dir / "full" / name / "0" / "default.jpg").exists():
+            result.errors.append(f"{label}: size {w},{h} is advertised but full/{name}/0/default.jpg is missing")
+
+    largest = max(sizes, key=lambda s: s["width"])
+    if (largest["width"], largest["height"]) != (width, height):
+        if (info.get("maxWidth"), info.get("maxHeight")) != (largest["width"], largest["height"]):
+            result.errors.append(
+                f"{label}: full/max is the {largest['width']}x{largest['height']} preview, "
+                "so info.json must declare it as maxWidth/maxHeight"
+            )
+
+    sources = [s for s in info.get("seeAlso", []) if s.get("format") == "image/tiff"]
+    if not sources:
+        result.errors.append(f"{label}: no seeAlso image/tiff source, so the browser client cannot render tiles")
+    tiff = service_dir / SOURCE_NAME
+    result.checked_urls += 1
+    if not tiff.exists():
+        result.errors.append(f"{label}: {SOURCE_NAME} is missing")
+    else:
+        problem = _tiff_problem(tiff, width, height)
+        if problem:
+            result.errors.append(f"{label}: {SOURCE_NAME} {problem}")
+
+    fallback = max(largest["width"], largest["height"])
+    planned = set(plan_browser_files(width, height, fallback))
+    actual = {p.relative_to(service_dir).as_posix() for p in service_dir.rglob("default.jpg")}
+    for stray in sorted(actual - planned):
+        result.warnings.append(f"{label}: unexpected file {stray} (left over from an earlier build?)")
+    for missing in sorted(planned - actual):
+        result.errors.append(f"{label}: planned file {missing} was not written")
+
+
+def _tiff_problem(path: Path, width: int, height: int) -> str | None:
+    """Cheap structural check of the pyramidal TIFF (header + first IFD only)."""
+    import struct
+
+    with path.open("rb") as handle:
+        header = handle.read(8)
+        if header[:4] != b"II*\0":
+            return "is not a little-endian classic TIFF"
+        (ifd,) = struct.unpack("<I", header[4:8])
+        handle.seek(ifd)
+        (count,) = struct.unpack("<H", handle.read(2))
+        tags = {}
+        for _ in range(count):
+            tag, field_type, _n, raw = struct.unpack("<HHI4s", handle.read(12))
+            tags[tag] = struct.unpack("<H", raw[:2])[0] if field_type == 3 else struct.unpack("<I", raw)[0]
+    if (tags.get(256), tags.get(257)) != (width, height):
+        return f"is {tags.get(256)}x{tags.get(257)}, but info.json says {width}x{height}"
+    if 322 not in tags:
+        return "is not tiled"
+    if tags.get(259) != 7:
+        return "is not JPEG-compressed"
+    return None

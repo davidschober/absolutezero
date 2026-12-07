@@ -11,9 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .client import install_client, remove_client
 from .config import Config
 from .discover import discover, discover_collection, slugify
-from .images import SourceImageError, image_info, write_derivatives
+from .images import (
+    SOURCE_NAME,
+    SourceImageError,
+    browser_image_info,
+    image_info,
+    write_browser_derivatives,
+    write_derivatives,
+)
 from .presentation import (
     DEFAULT_COLLECTION_LABEL,
     build_collection,
@@ -36,6 +44,7 @@ class BuildResult:
     images: int = 0
     images_built: int = 0
     images_reused: int = 0
+    client_version: str | None = None
     files_written: int = 0
     total_bytes: int = 0
     warnings: list[str] = field(default_factory=list)
@@ -67,15 +76,26 @@ def _load_state(path: Path) -> dict[str, Any]:
     return state
 
 
-def _generate_one(task: tuple[str, str, str, int, int]) -> tuple[str, int, int]:
+Task = tuple[str, str, str, str, int, int, int]
+
+
+def _generate_one(task: Task) -> tuple[str, int, int]:
     """Worker entry point: build every derivative for a single image."""
-    image_id, source, out_dir, tile_size, jpeg_quality = task
-    dims = write_derivatives(
-        Path(source),
-        Path(out_dir),
-        tile_size=tile_size,
-        jpeg_quality=jpeg_quality,
-    )
+    image_id, source, out_dir, mode, tile_size, jpeg_quality, fallback_size = task
+    if mode == "browser":
+        dims = write_browser_derivatives(
+            Path(source),
+            Path(out_dir),
+            jpeg_quality=jpeg_quality,
+            fallback_size=fallback_size,
+        )
+    else:
+        dims = write_derivatives(
+            Path(source),
+            Path(out_dir),
+            tile_size=tile_size,
+            jpeg_quality=jpeg_quality,
+        )
     return image_id, dims.width, dims.height
 
 
@@ -137,7 +157,7 @@ def build(
     params_key = _params_key(cfg)
 
     # Decide which images need (re)generating.
-    tasks: list[tuple[str, str, str, int, int]] = []
+    tasks: list[Task] = []
     dimensions: dict[str, tuple[int, int]] = {}
     digests: dict[str, str] = {}
     for obj in objects:
@@ -154,6 +174,7 @@ def build(
                 and cached.get("width")
                 and cached.get("height")
                 and (out_dir / "full" / "max" / "0" / "default.jpg").exists()
+                and (not cfg.browser or (out_dir / SOURCE_NAME).exists())
             )
             if reusable:
                 dimensions[image.image_id] = (cached["width"], cached["height"])
@@ -161,7 +182,15 @@ def build(
             else:
                 shutil.rmtree(out_dir, ignore_errors=True)
                 tasks.append(
-                    (image.image_id, str(image.path), str(out_dir), cfg.tile_size, cfg.jpeg_quality)
+                    (
+                        image.image_id,
+                        str(image.path),
+                        str(out_dir),
+                        cfg.tiles,
+                        cfg.tile_size,
+                        cfg.jpeg_quality,
+                        cfg.browser_fallback_size,
+                    )
                 )
 
     if tasks:
@@ -183,13 +212,22 @@ def build(
             width, height = dimensions[image.image_id]
             out_dir = images_root / image.image_id
             expected_image_dirs.add(out_dir)
-            info = image_info(
-                service_id=service_url(base_url, image.image_id),
-                width=width,
-                height=height,
-                tile_size=cfg.tile_size,
-                rights=obj.metadata.get("rights") or cfg.rights,
-            )
+            if cfg.browser:
+                info = browser_image_info(
+                    service_id=service_url(base_url, image.image_id),
+                    width=width,
+                    height=height,
+                    fallback_size=cfg.browser_fallback_size,
+                    rights=obj.metadata.get("rights") or cfg.rights,
+                )
+            else:
+                info = image_info(
+                    service_id=service_url(base_url, image.image_id),
+                    width=width,
+                    height=height,
+                    tile_size=cfg.tile_size,
+                    rights=obj.metadata.get("rights") or cfg.rights,
+                )
             _write_json(out_dir / "info.json", info)
 
     entries: list[dict[str, Any]] = []
@@ -226,10 +264,17 @@ def build(
     _prune_images(images_root, expected_image_dirs)
     _prune_manifests(manifests_root, expected_manifests)
 
+    if cfg.browser:
+        result.client_version, client_notes = install_client(out, cfg, cache_dir)
+        result.warnings.extend(client_notes)
+    else:
+        remove_client(out)
+
     write_site_files(
         out=out,
         site_dir=site_dir,
         base_url=base_url,
+        tiles=cfg.tiles,
         title=collection_label,
         summary=plain_text(collection_metadata.get("summary")),
         manifest_urls=[manifest_url(base_url, obj.object_id) for obj in objects],

@@ -18,6 +18,8 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
+from .tiff import write_pyramidal_tiff
+
 # Source images are local files the repository owner committed, so the
 # decompression-bomb guard mainly gets in the way of legitimate large scans.
 Image.MAX_IMAGE_PIXELS = 1_000_000_000
@@ -217,10 +219,139 @@ def image_info(
     return info
 
 
-def pick_thumbnail_size(width: int, height: int, tile_size: int, target_width: int) -> tuple[int, int]:
-    """Smallest declared size at least ``target_width`` wide, else the largest."""
-    sizes = sorted({level_size(width, height, f) for f in scale_factors(width, height, tile_size)})
+def pick_thumbnail_size(
+    width: int,
+    height: int,
+    tile_size: int,
+    target_width: int,
+    *,
+    fallback_size: int | None = None,
+) -> tuple[int, int]:
+    """Smallest declared size at least ``target_width`` wide, else the largest.
+
+    ``fallback_size`` selects the sizes declared by a ``tiles: browser`` service.
+    """
+    if fallback_size is None:
+        sizes = sorted({level_size(width, height, f) for f in scale_factors(width, height, tile_size)})
+    else:
+        sizes = sorted(level_size(width, height, f) for f in browser_factors(width, height, fallback_size))
     for size in sizes:
         if size[0] >= target_width:
             return size
     return sizes[-1]
+
+
+# --- tiles: browser ---------------------------------------------------------
+#
+# Instead of the full tile pyramid, publish one pyramidal TIFF that visitors'
+# browsers render from (iiif-wasm Service Worker, HTTP Range requests), plus a
+# few small previews so the service still works -- as a non-zooming level 0
+# image -- in any viewer without the worker.
+
+SOURCE_NAME = "source.tif"
+MIN_PREVIEW_EDGE = 100
+
+
+def browser_factors(width: int, height: int, fallback_size: int) -> list[int]:
+    """Power-of-two reductions whose longest edge fits ``fallback_size``.
+
+    Starts at the largest such preview and halves down to roughly 100 pixels,
+    which is plenty for thumbnails.
+    """
+    factor = 1
+    while max(level_size(width, height, factor)) > fallback_size:
+        factor *= 2
+    factors = [factor]
+    while max(level_size(width, height, factors[-1] * 2)) >= MIN_PREVIEW_EDGE:
+        factors.append(factors[-1] * 2)
+    return factors
+
+
+def browser_sizes(width: int, height: int, fallback_size: int) -> list[dict[str, int]]:
+    sizes = {level_size(width, height, f) for f in browser_factors(width, height, fallback_size)}
+    return [{"type": "Size", "width": w, "height": h} for w, h in sorted(sizes)]
+
+
+def plan_browser_files(width: int, height: int, fallback_size: int) -> list[str]:
+    """Every JPEG a ``tiles: browser`` service publishes (relative paths)."""
+    files = {"full/max/0/default.jpg"}
+    for factor in browser_factors(width, height, fallback_size):
+        w, h = level_size(width, height, factor)
+        files.add(f"full/{canonical_size(w, h, width, height)}/0/default.jpg")
+    return sorted(files)
+
+
+def write_browser_derivatives(
+    source: Path,
+    out_dir: Path,
+    *,
+    jpeg_quality: int,
+    fallback_size: int,
+) -> ImageDimensions:
+    """Write the pyramidal TIFF and the preview JPEGs for one image."""
+    image = open_source(source)
+    width, height = image.size
+    icc_profile = image.info.get("icc_profile")
+    save_kwargs: dict[str, Any] = {"quality": jpeg_quality, "optimize": True}
+    if icc_profile:
+        save_kwargs["icc_profile"] = icc_profile
+
+    write_pyramidal_tiff(image, out_dir / SOURCE_NAME, quality=jpeg_quality)
+
+    factors = browser_factors(width, height, fallback_size)
+    for factor in factors:
+        level = image if factor == 1 else image.reduce(factor)
+        w, h = level.size
+        targets = [out_dir / "full" / canonical_size(w, h, width, height) / "0" / "default.jpg"]
+        if factor == factors[0]:
+            # `max` is the largest size this service allows (maxWidth/maxHeight).
+            targets.append(out_dir / "full" / "max" / "0" / "default.jpg")
+        for target in dict.fromkeys(targets):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            level.save(target, "JPEG", **save_kwargs)
+
+    image.close()
+    return ImageDimensions(width, height)
+
+
+def browser_image_info(
+    *,
+    service_id: str,
+    width: int,
+    height: int,
+    fallback_size: int,
+    rights: str | None = None,
+) -> dict[str, Any]:
+    """Level 0 ``info.json`` with previews only, plus a ``seeAlso`` source.
+
+    Honest for every client: viewers without the worker see a non-tiled image
+    up to ``maxWidth``. The iiif-wasm worker reads the ``seeAlso`` TIFF and
+    upgrades this description (tiles, level 2) for pages it controls.
+    """
+    sizes = browser_sizes(width, height, fallback_size)
+    largest = sizes[-1]
+    info: dict[str, Any] = {
+        "@context": IMAGE_CONTEXT,
+        "id": service_id,
+        "type": "ImageService3",
+        "protocol": "http://iiif.io/api/image",
+        "profile": LEVEL0_PROFILE,
+        "width": width,
+        "height": height,
+        "sizes": sizes,
+        "preferredFormats": ["jpg"],
+        "seeAlso": [
+            {
+                "id": f"{service_id}/{SOURCE_NAME}",
+                "type": "Dataset",
+                "format": "image/tiff",
+                "label": {"en": ["Pyramidal TIFF for client-side rendering"]},
+            }
+        ],
+    }
+    if (largest["width"], largest["height"]) != (width, height):
+        info["maxWidth"] = largest["width"]
+        info["maxHeight"] = largest["height"]
+    if rights:
+        info["rights"] = rights
+    return info

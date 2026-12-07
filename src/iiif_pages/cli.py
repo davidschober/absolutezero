@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from functools import partial
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 from . import __version__
 from .build import build
 from .check import check
+from .client import ClientError
 from .config import ConfigError, load_config, resolve_base_url
 from .discover import DiscoveryError
 from .images import SourceImageError
@@ -86,6 +88,8 @@ def _report(result, quiet: bool) -> None:
         f"({result.images_built} generated, {result.images_reused} reused from cache)"
     )
     print(f"Wrote {result.files_written} files, {result.total_bytes / 1e6:.1f} MB")
+    if result.client_version:
+        print(f"tiles: browser (iiif-wasm client {result.client_version})")
 
 
 def _run_check(out: Path, base_url: str) -> int:
@@ -105,6 +109,24 @@ def _run_check(out: Path, base_url: str) -> int:
     return 1
 
 
+class _Slice:
+    """File-like view of ``length`` bytes from an open file (for copyfile)."""
+
+    def __init__(self, handle, length: int) -> None:
+        self.handle, self.remaining = handle, length
+
+    def read(self, size: int = -1) -> bytes:
+        if self.remaining <= 0:
+            return b""
+        size = self.remaining if size < 0 else min(size, self.remaining)
+        data = self.handle.read(size)
+        self.remaining -= len(data)
+        return data
+
+    def close(self) -> None:
+        self.handle.close()
+
+
 def _serve(args, base_url: str) -> int:
     import http.server
     import socketserver
@@ -113,11 +135,38 @@ def _serve(args, base_url: str) -> int:
         def end_headers(self) -> None:
             # GitHub Pages sends this, so local testing should too.
             self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length")
             self.send_header("Cache-Control", "no-store")
             super().end_headers()
 
         def log_message(self, fmt: str, *fmt_args) -> None:  # quieter output
             sys.stderr.write("  %s\n" % (fmt % fmt_args))
+
+        def send_head(self):
+            # Single-range requests, like GitHub Pages, so `tiles: browser`
+            # reads TIFF tiles locally exactly as it will in production.
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+            path = Path(self.translate_path(self.path))
+            if not match or not path.is_file() or match.groups() == ("", ""):
+                return super().send_head()
+            size = path.stat().st_size
+            first, last = match.groups()
+            if first == "":
+                start, end = max(0, size - int(last)), size - 1
+            else:
+                start, end = int(first), min(int(last) if last else size - 1, size - 1)
+            if start >= size or start > end:
+                self.send_error(416, "Requested Range Not Satisfiable")
+                return None
+            handle = path.open("rb")
+            handle.seek(start)
+            self.send_response(206)
+            self.send_header("Content-Type", self.guess_type(str(path)))
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            return _Slice(handle, end - start + 1)
 
     handler = partial(Handler, directory=str(args.out))
     socketserver.TCPServer.allow_reuse_address = True
@@ -170,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, "skip_check", False):
             return 0
         return _run_check(args.out, base_url)
-    except (ConfigError, DiscoveryError, SourceImageError, PresentationError) as exc:
+    except (ConfigError, DiscoveryError, SourceImageError, PresentationError, ClientError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
