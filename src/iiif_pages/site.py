@@ -12,8 +12,21 @@ from .presentation import collection_url
 TEMPLATE_SUFFIXES = {".html", ".css", ".js", ".json", ".txt", ".webmanifest"}
 
 
-def _render(text: str, title: str, summary: str, base_url: str) -> str:
+def client_tags(base_url: str, tiles: str) -> dict[str, str]:
+    """Script tags that load the browser client, or nothing for prebuilt tiles."""
+    if tiles != "browser":
+        return {"{{IIIF_WASM}}": "", "{{IIIF_WASM_DEMO}}": ""}
+    tag = (
+        f'<script src="{base_url}/iiif-wasm/register.js" data-sw="{base_url}/iiif-sw.js"'
+        "{extra}></script>"
+    )
+    return {"{{IIIF_WASM}}": tag.format(extra=""), "{{IIIF_WASM_DEMO}}": tag.format(extra=" data-badge")}
+
+
+def _render(text: str, title: str, summary: str, base_url: str, tiles: str = "prebuilt") -> str:
     replacements = {
+        **client_tags(base_url, tiles),
+        "{{TILES}}": tiles,
         "{{TITLE}}": title,
         "{{TITLE_HTML}}": html.escape(title),
         "{{SUMMARY}}": summary,
@@ -60,6 +73,7 @@ def write_site_files(
     base_url: str,
     title: str,
     summary: str = "",
+    tiles: str = "prebuilt",
     manifest_urls: list[str],
     image_service_urls: list[str],
 ) -> None:
@@ -77,7 +91,7 @@ def write_site_files(
             target.parent.mkdir(parents=True, exist_ok=True)
             if source.suffix.lower() in TEMPLATE_SUFFIXES:
                 target.write_text(
-                    _render(source.read_text(encoding="utf-8"), title, summary, base_url), encoding="utf-8"
+                    _render(source.read_text(encoding="utf-8"), title, summary, base_url, tiles), encoding="utf-8"
                 )
             else:
                 shutil.copy2(source, target)

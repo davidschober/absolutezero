@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Viewer &middot; {{TITLE_HTML}}</title>
 <link rel="stylesheet" href="assets/style.css">
+{{IIIF_WASM}}
 <style>
   body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
   .viewer-bar { display: flex; gap: 1rem; align-items: baseline; padding: 0.6rem 1rem; border-bottom: 1px solid var(--rule); }
@@ -35,8 +36,12 @@
     });
   };
 
+  // With tiles: browser, wait until the Service Worker controls the page so
+  // Mirador sees the upgraded (tiled) info.json and its tiles are rendered.
+  const ready = window.IIIFWasm ? window.IIIFWasm.ready : Promise.resolve();
+
   if (manifest) {
-    start(manifest);
+    ready.then(() => start(manifest));
   } else {
     // No manifest requested: open the first one in the collection.
     fetch('iiif/collection.json')
@@ -44,7 +49,7 @@
       .then((collection) => {
         const first = (collection.items || [])[0];
         if (!first) throw new Error('the collection is empty');
-        start(first.id);
+        return ready.then(() => start(first.id));
       })
       .catch((error) => {
         document.getElementById('mirador').innerHTML =

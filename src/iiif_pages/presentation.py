@@ -73,7 +73,13 @@ def viewer_url(base_url: str, object_id: str) -> str:
 def thumbnail(base_url: str, image: dict[str, Any], cfg: Config) -> dict[str, Any]:
     """A thumbnail body pointing at one of the sizes declared in info.json."""
     width, height = image["width"], image["height"]
-    thumb_w, thumb_h = pick_thumbnail_size(width, height, cfg.tile_size, cfg.thumbnail_width)
+    thumb_w, thumb_h = pick_thumbnail_size(
+        width,
+        height,
+        cfg.tile_size,
+        cfg.thumbnail_width,
+        fallback_size=cfg.browser_fallback_size if cfg.browser else None,
+    )
     size = canonical_size(thumb_w, thumb_h, width, height)
     service = service_url(base_url, image["image_id"])
     return {

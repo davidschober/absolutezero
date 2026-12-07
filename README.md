@@ -147,6 +147,9 @@ repository.
 | `required_statement` | — | Default attribution shown by viewers |
 | `provider` | — | Default provider block shown by viewers |
 | `homepage_link` | `true` | Add a `homepage` link to the built-in viewer |
+| `tiles` | `prebuilt` | `prebuilt`: every tile rendered at build time. `browser`: one pyramidal TIFF per image, tiles rendered in visitors' browsers (see below) |
+| `browser_fallback_size` | `1000` | With `tiles: browser`, longest edge of the largest preview for viewers without the browser client |
+| `iiif_wasm` | pinned | Override the browser client release: `{version, sha256, url}` |
 
 ## What gets published
 
@@ -183,6 +186,68 @@ serve an `index.json` listing everything, which is handy for scripting.
   (`full` / `x,y,w,h` for region, `max` / `w,h` for size), which is exactly what
   OpenSeadragon — and therefore Mirador, Clover and most other viewers — asks a
   version 3 service for.
+
+## Rendering tiles in the browser (`tiles: browser`)
+
+Set `tiles: browser` in `config.yml` and, instead of the full tile pyramid,
+each image publishes:
+
+```
+iiif/images/ledger/001/info.json
+iiif/images/ledger/001/source.tif                   # tiled, pyramidal, JPEG-compressed
+iiif/images/ledger/001/full/max/0/default.jpg       # largest preview
+iiif/images/ledger/001/full/500,375/0/default.jpg   # each size in "sizes"
+```
+
+Pages on this site load a small Service Worker (the
+[rust-iiif](https://github.com/davidschober/rust-iiif) browser client). It
+reads `source.tif` with HTTP Range requests (GitHub Pages supports them),
+fetching only the tiles a request needs, and renders IIIF images in
+WebAssembly. Visitors get full deep zoom and every Image API feature level 0
+can't offer: arbitrary regions and sizes, rotation, mirroring, `gray` and
+`bitonal`, PNG and WebP.
+
+**What everyone else gets.** The published `info.json` stays honest level 0:
+the previews up to `browser_fallback_size` (default 1000 px, declared as
+`maxWidth`/`maxHeight`) and a `seeAlso` link to the TIFF. Viewers on other
+sites, harvesters, and browsers without Service Workers show the image at that
+size, without deep zoom. For pages it controls, the worker serves an upgraded
+description with a tile grid, and only after checking it can open the TIFF, so
+a viewer is never promised tiles that would 404. If people elsewhere need to
+deep-zoom your images, keep `tiles: prebuilt`.
+
+**Size.** Measured at the default settings:
+
+| Source image | `prebuilt` | `browser` |
+| --- | --- | --- |
+| 12 MP (4000×3000), 0.9 MB JPEG | 68 files, 2.7 MB | 6 files, 2.0 MB |
+| 48 MP (8000×6000), 2.5 MB JPEG | 261 files, 7.1 MB | 6 files, 5.0 MB |
+
+About 30% fewer bytes and roughly 95% fewer files, which matters for repository
+size, Pages' 1 GB limit, and how long the Pages upload takes. Each TIFF still
+has to stay under GitHub's 100 MB per-file limit.
+
+**The browser client.** The build downloads a pinned release of the client,
+verifies its SHA-256, caches it with the other derivatives, and publishes it as
+`iiif-wasm/` plus a two-line `iiif-sw.js` at the site root (a Service Worker
+must live on the site it controls). Pages include it with one tag, which the
+build adds to `index.html`, `view.html` and the demos via the `{{IIIF_WASM}}`
+template token:
+
+```html
+<script src="https://user.github.io/repo/iiif-wasm/register.js" data-sw="https://user.github.io/repo/iiif-sw.js"></script>
+```
+
+Updating the client is a one-line change to `DEFAULT_PIN` in
+`src/iiif_pages/client.py` (or `iiif_wasm:` in `config.yml`). To try a local
+build of the client, point `IIIF_WASM_CLIENT` at its tarball.
+
+**Demos.** `site/demo/` shows the result in Mirador 4, Clover, Universal
+Viewer 4, and with plain `<img>` tags requesting arbitrary Image API URLs. It's
+published at `/demo/`. Delete the folder if you don't want it.
+
+`iiif-build serve` honours Range requests like GitHub Pages, so all of this
+works locally.
 
 ## Using what you publish
 
@@ -273,7 +338,7 @@ published files by about three quarters (a 12 MP image drops from 71 files to
 originals/            your images (and optional metadata sidecars)
 collection.yml        metadata for this repository's IIIF collection
 config.yml            build settings
-site/                 browse page, viewer page, stylesheet (edit freely)
+site/                 browse page, viewer page, demos, stylesheet (edit freely)
 src/iiif_pages/       the builder
 tests/                its tests
 .github/workflows/    publish to Pages; run tests on branches and PRs
@@ -281,7 +346,8 @@ _site/                build output (git-ignored, produced by CI)
 ```
 
 The builder is plain Python with Pillow and PyYAML. `src/iiif_pages/images.py`
-holds the tiling and `info.json` logic, `presentation.py` builds the manifests
+holds the tiling and `info.json` logic, `tiff.py` writes the pyramidal TIFFs for
+`tiles: browser`, `client.py` fetches the browser client, `presentation.py` builds the manifests
 and the collection, and
 `check.py` validates a finished build — including by re-deriving every URL
 OpenSeadragon would request and confirming the file exists.
