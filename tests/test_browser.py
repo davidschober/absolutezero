@@ -16,7 +16,7 @@ from iiif_pages.build import build
 from iiif_pages.check import check
 from iiif_pages.client import ClientError
 from iiif_pages.config import Config, ConfigError, load_config
-from iiif_pages.images import browser_factors, plan_browser_files
+from iiif_pages.images import SOURCE_SERVICE_PROFILE, browser_factors, plan_browser_files
 from iiif_pages.tiff import write_pyramidal_tiff
 
 BASE = "https://example.github.io/demo"
@@ -79,6 +79,19 @@ def test_browser_build_publishes_tiff_and_previews_only(originals: Path, tmp_pat
     assert info["profile"] == "level0"
     assert "tiles" not in info
     assert all(max(s["width"], s["height"]) <= 1000 for s in info["sizes"])
+    # The TIFF as a source image service (client 0.2+) ...
+    assert info["service"] == [
+        {
+            "id": f"{BASE}/iiif/images/single-photo/source.tif",
+            "type": "ImageSource1",
+            "profile": SOURCE_SERVICE_PROFILE,
+            "format": "image/tiff",
+            "width": 900,
+            "height": 700,
+            "label": {"en": ["Pyramidal TIFF for client-side rendering"]},
+        }
+    ]
+    # ... and as seeAlso, for client 0.1.x (lets sites roll back their pin).
     assert info["seeAlso"][0] == {
         "id": f"{BASE}/iiif/images/single-photo/source.tif",
         "type": "Dataset",
@@ -200,6 +213,31 @@ def test_check_notices_a_missing_tiff(originals: Path, tmp_path: Path, client: d
     (out / "iiif" / "images" / "single-photo" / "source.tif").unlink()
     errors = check(out=out, base_url=BASE).errors
     assert any("source.tif is missing" in e for e in errors)
+
+
+def _edit_info(out: Path, edit) -> None:
+    path = out / "iiif" / "images" / "single-photo" / "info.json"
+    info = read_json(path)
+    edit(info)
+    path.write_text(json.dumps(info), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda info: info.pop("service"), "no source image service"),
+        (lambda info: info.pop("seeAlso"), "no seeAlso image/tiff source"),
+        (lambda info: info["service"][0].update(width=901), "source image service is 901x700, info.json 900x700"),
+        (lambda info: info["service"][0].update(id="https://elsewhere/x.tif"), "should be image/tiff at"),
+    ],
+)
+def test_check_validates_the_source_advertisements(originals: Path, tmp_path: Path, client: dict, edit, message):
+    out = tmp_path / "_site"
+    run_build(originals, out, browser_cfg(client))
+    assert check(out=out, base_url=BASE).errors == []
+    _edit_info(out, edit)
+    errors = check(out=out, base_url=BASE).errors
+    assert any(message in e for e in errors), errors
 
 
 def test_thumbnails_point_at_published_previews(originals: Path, tmp_path: Path, client: dict):

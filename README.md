@@ -209,12 +209,30 @@ can't offer: arbitrary regions and sizes, rotation, mirroring, `gray` and
 
 **What everyone else gets.** The published `info.json` stays honest level 0:
 the previews up to `browser_fallback_size` (default 1000 px, declared as
-`maxWidth`/`maxHeight`) and a `seeAlso` link to the TIFF. Viewers on other
+`maxWidth`/`maxHeight`) and a link to the TIFF. Viewers on other
 sites, harvesters, and browsers without Service Workers show the image at that
 size, without deep zoom. For pages it controls, the worker serves an upgraded
 description with a tile grid, and only after checking it can open the TIFF, so
 a viewer is never promised tiles that would 404. If people elsewhere need to
 deep-zoom your images, keep `tiles: prebuilt`.
+
+**How the TIFF is advertised.** Each `info.json` lists the TIFF as a source
+image service, which the browser client (0.2 and later) looks for
+([spec](https://github.com/davidschober/rust-iiif/blob/main/docs/source-service.md)):
+
+```json
+"service": [{
+  "id": ".../iiif/images/ledger/source.tif",
+  "type": "ImageSource1",
+  "profile": "https://github.com/davidschober/rust-iiif/blob/main/docs/source-service.md",
+  "format": "image/tiff", "width": 6000, "height": 4000
+}]
+```
+
+and, for client 0.1.x, as a `seeAlso` link with `"format": "image/tiff"`. Both
+are published so that either client version works with either build: the
+client pin can be rolled back without rebuilding, and vice versa.
+`iiif-build check` requires both, and that the declared size matches.
 
 **Size.** Measured at the default settings:
 
