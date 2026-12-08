@@ -249,6 +249,11 @@ def pick_thumbnail_size(
 # image -- in any viewer without the worker.
 
 SOURCE_NAME = "source.tif"
+
+# Source image service (``ImageSource1``) that tells the iiif-wasm client which
+# file to render from. Spec: the profile URI below.
+SOURCE_SERVICE_TYPE = "ImageSource1"
+SOURCE_SERVICE_PROFILE = "https://github.com/davidschober/rust-iiif/blob/main/docs/source-service.md"
 MIN_PREVIEW_EDGE = 100
 
 
@@ -322,11 +327,14 @@ def browser_image_info(
     fallback_size: int,
     rights: str | None = None,
 ) -> dict[str, Any]:
-    """Level 0 ``info.json`` with previews only, plus a ``seeAlso`` source.
+    """Level 0 ``info.json`` with previews only, plus the source TIFF.
 
     Honest for every client: viewers without the worker see a non-tiled image
-    up to ``maxWidth``. The iiif-wasm worker reads the ``seeAlso`` TIFF and
-    upgrades this description (tiles, level 2) for pages it controls.
+    up to ``maxWidth``. The iiif-wasm worker reads the TIFF and upgrades this
+    description (tiles, level 2) for pages it controls.
+
+    The TIFF is advertised as a source image service (``ImageSource1``),
+    which iiif-wasm client 0.2+ reads.
     """
     sizes = browser_sizes(width, height, fallback_size)
     largest = sizes[-1]
@@ -340,11 +348,14 @@ def browser_image_info(
         "height": height,
         "sizes": sizes,
         "preferredFormats": ["jpg"],
-        "seeAlso": [
+        "service": [
             {
                 "id": f"{service_id}/{SOURCE_NAME}",
-                "type": "Dataset",
+                "type": SOURCE_SERVICE_TYPE,
+                "profile": SOURCE_SERVICE_PROFILE,
                 "format": "image/tiff",
+                "width": width,
+                "height": height,
                 "label": {"en": ["Pyramidal TIFF for client-side rendering"]},
             }
         ],
