@@ -333,10 +333,8 @@ def browser_image_info(
     up to ``maxWidth``. The iiif-wasm worker reads the TIFF and upgrades this
     description (tiles, level 2) for pages it controls.
 
-    The TIFF is advertised twice: as a source image service (``ImageSource1``,
-    read by client 0.2+) and as ``seeAlso`` (read by client 0.1.x). Keeping
-    both means a site can pin either client version, so the client can be
-    rolled back without rebuilding the data, and vice versa.
+    The TIFF is advertised as a source image service (``ImageSource1``),
+    which iiif-wasm client 0.2+ reads.
     """
     sizes = browser_sizes(width, height, fallback_size)
     largest = sizes[-1]
@@ -358,14 +356,6 @@ def browser_image_info(
                 "format": "image/tiff",
                 "width": width,
                 "height": height,
-                "label": {"en": ["Pyramidal TIFF for client-side rendering"]},
-            }
-        ],
-        "seeAlso": [
-            {
-                "id": f"{service_id}/{SOURCE_NAME}",
-                "type": "Dataset",
-                "format": "image/tiff",
                 "label": {"en": ["Pyramidal TIFF for client-side rendering"]},
             }
         ],

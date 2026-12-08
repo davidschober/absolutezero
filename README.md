@@ -229,10 +229,9 @@ image service, which the browser client (0.2 and later) looks for
 }]
 ```
 
-and, for client 0.1.x, as a `seeAlso` link with `"format": "image/tiff"`. Both
-are published so that either client version works with either build: the
-client pin can be rolled back without rebuilding, and vice versa.
-`iiif-build check` requires both, and that the declared size matches.
+`iiif-build check` requires it, pointing at the TIFF, with the declared size
+matching `info.json`. Client 0.1.x looked for a `seeAlso` link instead, so the
+client pin and this output change together: roll them back together too.
 
 **Size.** Measured at the default settings:
 

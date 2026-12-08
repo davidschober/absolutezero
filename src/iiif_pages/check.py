@@ -236,7 +236,7 @@ def _check_browser_service(info: dict[str, Any], service_dir: Path, label: str, 
     tiff_url = f"{info.get('id')}/{SOURCE_NAME}"
     services = [s for s in info.get("service", []) if s.get("profile") == SOURCE_SERVICE_PROFILE]
     if not services:
-        result.errors.append(f"{label}: no source image service, so browser client 0.2+ cannot render tiles")
+        result.errors.append(f"{label}: no source image service, so the browser client cannot render tiles")
     for svc in services:
         if svc.get("id") != tiff_url or svc.get("format") != "image/tiff":
             result.errors.append(f"{label}: source image service should be image/tiff at {tiff_url}")
@@ -245,10 +245,6 @@ def _check_browser_service(info: dict[str, Any], service_dir: Path, label: str, 
                 f"{label}: source image service is {svc.get('width')}x{svc.get('height')}, "
                 f"info.json {width}x{height}; the browser client will not use it"
             )
-    # Kept for browser client 0.1.x, so sites can roll back their client pin.
-    sources = [s for s in info.get("seeAlso", []) if s.get("format") == "image/tiff"]
-    if not sources:
-        result.errors.append(f"{label}: no seeAlso image/tiff source, so browser client 0.1.x cannot render tiles")
     tiff = service_dir / SOURCE_NAME
     result.checked_urls += 1
     if not tiff.exists():

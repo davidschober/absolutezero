@@ -79,7 +79,7 @@ def test_browser_build_publishes_tiff_and_previews_only(originals: Path, tmp_pat
     assert info["profile"] == "level0"
     assert "tiles" not in info
     assert all(max(s["width"], s["height"]) <= 1000 for s in info["sizes"])
-    # The TIFF as a source image service (client 0.2+) ...
+    # The TIFF, as a source image service.
     assert info["service"] == [
         {
             "id": f"{BASE}/iiif/images/single-photo/source.tif",
@@ -91,13 +91,7 @@ def test_browser_build_publishes_tiff_and_previews_only(originals: Path, tmp_pat
             "label": {"en": ["Pyramidal TIFF for client-side rendering"]},
         }
     ]
-    # ... and as seeAlso, for client 0.1.x (lets sites roll back their pin).
-    assert info["seeAlso"][0] == {
-        "id": f"{BASE}/iiif/images/single-photo/source.tif",
-        "type": "Dataset",
-        "format": "image/tiff",
-        "label": {"en": ["Pyramidal TIFF for client-side rendering"]},
-    }
+    assert "seeAlso" not in info
     # 900x700 fits within 1000, so max is the full image and no maxWidth is needed.
     assert "maxWidth" not in info
 
@@ -226,7 +220,6 @@ def _edit_info(out: Path, edit) -> None:
     ("edit", "message"),
     [
         (lambda info: info.pop("service"), "no source image service"),
-        (lambda info: info.pop("seeAlso"), "no seeAlso image/tiff source"),
         (lambda info: info["service"][0].update(width=901), "source image service is 901x700, info.json 900x700"),
         (lambda info: info["service"][0].update(id="https://elsewhere/x.tif"), "should be image/tiff at"),
     ],
