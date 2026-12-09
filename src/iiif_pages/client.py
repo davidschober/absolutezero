@@ -1,7 +1,7 @@
 """Fetch and install the iiif-wasm browser client for ``tiles: browser``.
 
 The client (a Service Worker, ``register.js`` and a WebAssembly bundle) is
-built and released by https://github.com/davidschober/rust-iiif. The build
+built and released by https://github.com/davidschober/iiif-sw. The build
 downloads a pinned release, verifies its SHA-256, caches it next to the other
 derivatives, and copies it into the site with a two-line worker shim:
 
@@ -26,15 +26,16 @@ from typing import Any
 from .config import Config
 
 RELEASE_URL = (
-    "https://github.com/davidschober/rust-iiif/releases/download/"
-    "client-v{version}/iiif-wasm-client-{version}.tar.gz"
+    "https://github.com/davidschober/iiif-sw/releases/download/"
+    "v{version}/iiif-sw-{version}.tar.gz"
 )
 
 # The released client this builder is tested with. sha256 is filled in from
-# the release notes of https://github.com/davidschober/rust-iiif/releases.
+# the release notes of https://github.com/davidschober/iiif-sw/releases.
+# Versions up to 0.2.0 were released from rust-iiif: pin those with their `url`.
 DEFAULT_PIN: dict[str, Any] = {
-    "version": "0.2.0",
-    "sha256": "07073e1b2ef132abad502e09fed75b0320d2a60f34422f3643544fd63c455701",
+    "version": "0.2.1",
+    "sha256": "8b6b354662334a664e1463b40cbfba3eb983bd7e485cc870468652b19ff89ec5",
 }
 
 CLIENT_DIR = "iiif-wasm"
@@ -125,7 +126,7 @@ def fetch_client(cfg: Config, cache_dir: Path) -> tuple[Path, str, list[str]]:
     if not expected:
         raise ClientError(
             f"tiles: browser needs the browser client {version}, but no sha256 is pinned for it. "
-            "Add iiif_wasm: {version: ..., sha256: ...} to config.yml (values are in the rust-iiif release "
+            "Add iiif_wasm: {version: ..., sha256: ...} to config.yml (values are in the iiif-sw release "
             "notes), or set IIIF_WASM_CLIENT to a local tarball while developing."
         )
 

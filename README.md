@@ -200,7 +200,7 @@ iiif/images/ledger/001/full/500,375/0/default.jpg   # each size in "sizes"
 ```
 
 Pages on this site load a small Service Worker (the
-[rust-iiif](https://github.com/davidschober/rust-iiif) browser client). It
+[iiif-sw](https://github.com/davidschober/iiif-sw) browser client). It
 reads `source.tif` with HTTP Range requests (GitHub Pages supports them),
 fetching only the tiles a request needs, and renders IIIF images in
 WebAssembly. Visitors get full deep zoom and every Image API feature level 0
