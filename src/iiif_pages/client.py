@@ -34,8 +34,8 @@ RELEASE_URL = (
 # the release notes of https://github.com/davidschober/iiif-sw/releases.
 # Versions up to 0.2.0 were released from rust-iiif: pin those with their `url`.
 DEFAULT_PIN: dict[str, Any] = {
-    "version": "0.2.2",
-    "sha256": "c3764c54454ec385a256e5749b7e3cb29dcbab1c0bb4600f23f6bf4c740693f5",
+    "version": "0.2.3",
+    "sha256": "16d3f08ad220f5c336c8e25488fa285570fc04c1ad2df3d73ec3f87c2213a4f4",
 }
 
 CLIENT_DIR = "iiif-wasm"
