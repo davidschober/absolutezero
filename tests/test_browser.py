@@ -290,3 +290,8 @@ def test_config_validation(tmp_path: Path):
     path.write_text("iiif_wasm: 0.1.0\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="iiif_wasm"):
         load_config(path)
+
+
+def test_source_service_profile_uri():
+    # The iiif-sw client (0.2.3+) matches on this URI; clients up to 0.2.2 only knew the old rust-iiif one.
+    assert SOURCE_SERVICE_PROFILE == "https://github.com/davidschober/iiif-sw/blob/main/docs/source-service.md"
